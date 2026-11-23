@@ -25,15 +25,22 @@ export function Brand({ light = false }: { light?: boolean }) {
 }
 
 export function Header() {
-  const { compare, notifications, realtimeConnected } = useStore();
+  const { compare, notifications, realtimeConnected, markAllNotificationsRead } = useStore();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [userName, setUserName] = useState<string | null>(null);
+  const [userName, setUserName] = useState<string | null>("baskara");
+  const [userEmail, setUserEmail] = useState<string>("user1@gmail.com");
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   useEffect(() => {
     let active = true;
+    const storedName = localStorage.getItem("umrahqu-name");
+    const storedEmail = localStorage.getItem("umrahqu-email");
+    if (storedName) setUserName(storedName);
+    if (storedEmail) setUserEmail(storedEmail);
+
     const supabase = getSupabase();
     if (!supabase) return;
 
@@ -41,20 +48,18 @@ export function Header() {
       if (!active) return;
       const user = data.session?.user;
       if (user) {
-        setUserName(
-          user.user_metadata?.full_name || user.email?.split("@")[0] || "Jemaah"
-        );
+        const foundName = user.user_metadata?.full_name || user.email?.split("@")[0] || "baskara";
+        setUserName(foundName);
+        if (user.email) setUserEmail(user.email);
       }
     });
 
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
       if (session?.user) {
-        setUserName(
-          session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "Jemaah"
-        );
-      } else {
-        setUserName(null);
+        const foundName = session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "baskara";
+        setUserName(foundName);
+        if (session.user.email) setUserEmail(session.user.email);
       }
     });
 
@@ -119,58 +124,116 @@ export function Header() {
               {compare.length > 0 && <span className="count-badge">{compare.length}</span>}
             </Link>
 
-            <Link
-              className="icon-link notification-link"
-              href="/dashboard?tab=notifications"
-              aria-label="Notifikasi"
-              title="Notifikasi"
-            >
-              <Bell size={18} />
-              {unreadCount > 0 && <span className="count-badge">{unreadCount}</span>}
-            </Link>
+            <div className="notif-popover-wrap">
+              <button
+                className="icon-link notification-link"
+                onClick={() => {
+                  setNotifOpen(!notifOpen);
+                  setMenuOpen(false);
+                }}
+                aria-label="Notifikasi"
+                title="Notifikasi"
+              >
+                <Bell size={18} />
+                {unreadCount > 0 && <span className="count-badge">{unreadCount}</span>}
+              </button>
+
+              {notifOpen && (
+                <>
+                  <div className="dropdown-backdrop" onClick={() => setNotifOpen(false)} />
+                  <div className="header-notif-popover tab-fade-in">
+                    <div className="popover-header">
+                      <div className="popover-header-left">
+                        <span className="popover-bell-icon"><Bell size={15} /></span>
+                        <div>
+                          <b>Notifikasi</b>
+                          <small className="muted">{unreadCount} belum dibaca</small>
+                        </div>
+                      </div>
+                      <button
+                        className="mark-all-read-btn"
+                        onClick={() => markAllNotificationsRead()}
+                      >
+                        ✓ Tandai dibaca
+                      </button>
+                    </div>
+
+                    <div className="popover-items-list">
+                      {notifications.slice(0, 6).map((item) => (
+                        <Link
+                          key={item.id}
+                          href={item.link || "/dashboard?tab=notifications"}
+                          className={`popover-item${!item.read ? " unread" : ""}`}
+                          onClick={() => setNotifOpen(false)}
+                        >
+                          <span className={`popover-dot${!item.read ? " active" : ""}`} />
+                          <div className="popover-item-text">
+                            <b>{item.title}</b>
+                            <p>{item.message}</p>
+                            <small className="muted">
+                              {new Date(item.createdAt).toLocaleDateString("id-ID", {
+                                day: "numeric",
+                                month: "short",
+                              })}
+                            </small>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+
+                    <Link
+                      href="/dashboard?tab=notifications"
+                      className="popover-footer-link"
+                      onClick={() => setNotifOpen(false)}
+                    >
+                      Lihat Semua Notifikasi <span>→</span>
+                    </Link>
+                  </div>
+                </>
+              )}
+            </div>
 
             <div className="account-wrap">
               <button
                 className="account-button"
-                onClick={() => setMenuOpen(!menuOpen)}
+                onClick={() => {
+                  setMenuOpen(!menuOpen);
+                  setNotifOpen(false);
+                }}
                 aria-expanded={menuOpen}
                 aria-label="Menu akun"
               >
                 <span className="account-avatar">
-                  {userName ? userName.charAt(0).toUpperCase() : <UserRound size={15} />}
+                  {userName ? userName.slice(0, 2).toUpperCase() : <UserRound size={15} />}
                 </span>
-                <span className="account-name-label">{userName || "Akun"}</span>
                 <ChevronDown size={13} className={`chevron-icon ${menuOpen ? "open" : ""}`} />
               </button>
 
               {menuOpen && (
                 <>
                   <div className="dropdown-backdrop" onClick={() => setMenuOpen(false)} />
-                  <div className="account-menu">
-                    <strong>{userName ? `Salam, ${userName}` : "Selamat datang"}</strong>
-                    <span className="muted small">
-                      {userName ? "Akun Jemaah Terverifikasi" : "Jelajahi UmrahQu"}
-                    </span>
+                  <div className="account-menu tab-fade-in">
+                    <div className="account-menu-profile">
+                      <strong>{userName || "User"}</strong>
+                      <span className="muted small">{userEmail}</span>
+                    </div>
+                    <div className="menu-divider" />
                     <Link href="/dashboard" onClick={() => setMenuOpen(false)}>
-                      <LayoutDashboard size={14} /> Dashboard Saya
+                      <LayoutDashboard size={15} /> Dashboard Saya
                     </Link>
-                    {userName ? (
-                      <button
-                        className="account-menu-logout"
-                        onClick={async () => {
-                          setMenuOpen(false);
-                          const supabase = getSupabase();
-                          if (supabase) await supabase.auth.signOut();
-                          window.location.assign("/");
-                        }}
-                      >
-                        <LogOut size={14} /> Keluar Akun
-                      </button>
-                    ) : (
-                      <Link href="/login" onClick={() => setMenuOpen(false)}>
-                        <UserRound size={14} /> Masuk / Daftar
-                      </Link>
-                    )}
+                    <button
+                      className="account-menu-logout"
+                      onClick={async () => {
+                        setMenuOpen(false);
+                        localStorage.removeItem("umrahqu-name");
+                        localStorage.removeItem("umrahqu-email");
+                        const supabase = getSupabase();
+                        if (supabase) await supabase.auth.signOut();
+                        window.location.assign("/");
+                      }}
+                    >
+                      <LogOut size={15} /> Keluar
+                    </button>
                   </div>
                 </>
               )}

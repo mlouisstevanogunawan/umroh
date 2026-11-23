@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import type { UmrahPackage } from "@/lib/packages";
 import { getSupabase } from "@/lib/supabase";
 
+export type Traveler = { name: string; phone: string; gender: string; relation?: string };
+
 export type Booking = {
   id: string;
   packageId: string;
@@ -12,9 +14,11 @@ export type Booking = {
   price: number;
   createdAt: string;
   status: "Menunggu" | "Diproses" | "Dikonfirmasi" | "Lunas" | "Selesai" | "Dibatalkan";
-  travelers: { name: string; phone: string; gender: string }[];
+  travelers: Traveler[];
   paymentMethod: string;
   proofName?: string;
+  proofUrl?: string;
+  proofFile?: string;
 };
 
 export type BankAccount = {
@@ -47,6 +51,7 @@ type StoreValue = {
   toggleCompare: (id: string) => void;
   addBooking: (booking: Booking) => Promise<void>;
   updateBookingProof: (id: string, file: File) => Promise<void>;
+  cancelBooking: (id: string, reason?: string) => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   refreshBookings: () => Promise<void>;
@@ -331,23 +336,59 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const supabase = getSupabase();
     if (!supabase) return;
     try {
-      const { data, error } = await supabase
+      const merged: AppNotification[] = [];
+      const seenIds = new Set<string>();
+
+      // 3a. Fetch from travel_records where category = 'notifications'
+      const { data: recData } = await supabase
+        .from("travel_records")
+        .select("id, reference, title, status, details, created_at")
+        .eq("category", "notifications")
+        .order("created_at", { ascending: false });
+
+      if (recData && recData.length > 0) {
+        for (const row of recData) {
+          const det = (row.details as Record<string, unknown>) || {};
+          const id = row.reference || row.id;
+          seenIds.add(id);
+          merged.push({
+            id,
+            title: row.title,
+            message: String(det.message || ""),
+            category: String(det.category || "info"),
+            link: det.link ? String(det.link) : null,
+            read: row.status === "read" || Boolean(det.read),
+            createdAt: row.created_at,
+          });
+        }
+      }
+
+      // 3b. Fetch from notifications table
+      const { data: notifData } = await supabase
         .from("notifications")
         .select("*")
         .order("created_at", { ascending: false });
-      if (error) throw error;
-      if (data) {
-        setNotifications(
-          data.map((row) => ({
-            id: row.id,
-            title: row.title,
-            message: row.message,
-            category: row.category,
-            link: row.link,
-            read: Boolean(row.read),
-            createdAt: row.created_at,
-          }))
-        );
+
+      if (notifData && notifData.length > 0) {
+        for (const row of notifData) {
+          if (!seenIds.has(row.id)) {
+            seenIds.add(row.id);
+            merged.push({
+              id: row.id,
+              title: row.title,
+              message: row.message,
+              category: row.category,
+              link: row.link,
+              read: Boolean(row.read),
+              createdAt: row.created_at,
+            });
+          }
+        }
+      }
+
+      merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      if (merged.length > 0) {
+        setNotifications(merged);
       }
     } catch (err) {
       console.warn("Notifikasi tidak dapat dimuat dari Supabase.", err);
@@ -362,6 +403,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const notifChannel = supabase
       .channel("public-notifications-realtime")
       .on("postgres_changes", { event: "*", schema: "public", table: "notifications" }, () => {
+        void loadNotifications();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "travel_records" }, () => {
         void loadNotifications();
       })
       .subscribe();
@@ -675,13 +719,58 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const cancelBooking = useCallback(async (id: string, reason?: string) => {
+    const supabase = getSupabase();
+    if (supabase) {
+      try {
+        await supabase
+          .from("travel_records")
+          .update({
+            status: "Dibatalkan",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("category", "bookings")
+          .eq("reference", id);
+      } catch (err) {
+        console.warn("Gagal update cancel di travel_records:", err);
+      }
+      try {
+        await supabase.from("bookings").update({ status: "Dibatalkan" }).eq("id", id);
+      } catch (err) {
+        console.warn("Gagal update cancel di bookings:", err);
+      }
+      try {
+        await supabase.from("notifications").insert({
+          title: `Pesanan Dibatalkan ${id}`,
+          message: `Pesanan Anda dengan kode ${id} telah dibatalkan.${reason ? ` Alasan: ${reason}` : ""}`,
+          category: "booking",
+          link: `/dashboard?tab=orders`,
+        });
+      } catch (err) {
+        console.warn("Gagal membuat notifikasi pembatalan:", err);
+      }
+    }
+    setBookings((current) =>
+      current.map((b) => (b.id === id ? { ...b, status: "Dibatalkan" } : b))
+    );
+  }, []);
+
   const markNotificationRead = useCallback(async (id: string) => {
     setNotifications((current) =>
       current.map((n) => (n.id === id ? { ...n, read: true } : n))
     );
     const supabase = getSupabase();
     if (supabase) {
-      await supabase.from("notifications").update({ read: true }).eq("id", id);
+      try {
+        await supabase
+          .from("travel_records")
+          .update({ status: "read", details: { read: true } })
+          .eq("category", "notifications")
+          .or(`reference.eq.${id},id.eq.${id}`);
+        await supabase.from("notifications").update({ read: true }).eq("id", id);
+      } catch (err) {
+        console.warn("Gagal update status notifikasi:", err);
+      }
     }
   }, []);
 
@@ -689,7 +778,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setNotifications((current) => current.map((n) => ({ ...n, read: true })));
     const supabase = getSupabase();
     if (supabase) {
-      await supabase.from("notifications").update({ read: true }).neq("read", true);
+      try {
+        await supabase
+          .from("travel_records")
+          .update({ status: "read", details: { read: true } })
+          .eq("category", "notifications");
+        await supabase.from("notifications").update({ read: true }).neq("read", true);
+      } catch (err) {
+        console.warn("Gagal update semua status notifikasi:", err);
+      }
     }
   }, []);
 
@@ -708,6 +805,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       toggleCompare,
       addBooking,
       updateBookingProof,
+      cancelBooking,
       markNotificationRead,
       markAllNotificationsRead,
       refreshBookings,
@@ -728,6 +826,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       toggleCompare,
       addBooking,
       updateBookingProof,
+      cancelBooking,
       markNotificationRead,
       markAllNotificationsRead,
       refreshBookings,

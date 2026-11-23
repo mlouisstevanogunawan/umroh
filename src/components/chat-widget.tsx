@@ -9,10 +9,10 @@ import { useStore } from "@/lib/store";
 type Message = { role: "assistant" | "user"; text: string; packageId?: string };
 
 const suggestions = [
-  "Mana paket yang paling recommended?",
+  "Mana yang paling recommended?",
   "Bandingkan harga per hari",
-  "Rekomendasi paket untuk keluarga / lansia?",
-  "Paket dengan hotel bintang 5 terbaik?",
+  "Cocok untuk keluarga?",
+  "Hotel terbaik yang mana?",
 ];
 
 function recommend(question: string, packages: UmrahPackage[]): Message {
@@ -73,7 +73,7 @@ export function ChatWidget() {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
-      text: "Assalamu'alaikum! Saya asisten pintar UmrahQu. Tanyakan rekomendasi paket terbaik, hotel pelataran, umrah keluarga, atau perbandingan harga per hari.",
+      text: "Halo! Saya siap bantu kamu membandingkan paket umrah. Tanyakan apa aja tentang paket-paket yang sedang kamu bandingkan, misalnya mana yang paling hemat, hotel terbaik, atau rekomendasi untuk keluarga.",
     },
   ]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -105,7 +105,7 @@ export function ChatWidget() {
           aria-label="Buka Tanya AI Konsultasi Umrah"
         >
           <Sparkles size={16} />
-          <span>Tanya AI Umrah</span>
+          <span>Tanya AI</span>
         </button>
       )}
 
@@ -117,15 +117,12 @@ export function ChatWidget() {
             aria-label="Tutup panel Tanya AI"
           />
           <aside className="chat-panel chat-slide-in" aria-label="Tanya AI rekomendasi paket">
-            <div className="chat-header">
+            <div className="chat-header-branded">
               <div className="chat-header-title">
-                <Bot size={18} />
-                <div>
-                  <b>Tanya AI UmrahQu</b>
-                  <small>Konsultasi Cerdas Paket Ibadah</small>
-                </div>
+                <Sparkles size={18} />
+                <b>Tanya AI — Rekomendasi Paket</b>
               </div>
-              <button onClick={() => setOpen(false)} aria-label="Tutup Tanya AI">
+              <button onClick={() => setOpen(false)} aria-label="Tutup Tanya AI" className="chat-close-btn">
                 <X size={18} />
               </button>
             </div>
@@ -134,7 +131,7 @@ export function ChatWidget() {
               {messages.map((message, index) => (
                 <div className={`chat-message ${message.role}`} key={`${message.role}-${index}`}>
                   <span className="chat-avatar">
-                    {message.role === "assistant" ? <Bot size={14} /> : "J"}
+                    {message.role === "assistant" ? <Bot size={15} /> : "U"}
                   </span>
                   <div className="chat-bubble">
                     <p>{message.text}</p>
@@ -153,29 +150,33 @@ export function ChatWidget() {
 
               {messages.length === 1 && (
                 <div className="chat-suggestions">
-                  <span>Paling Sering Ditanyakan:</span>
-                  {suggestions.map((suggestion) => (
-                    <button key={suggestion} onClick={() => send(suggestion)}>
-                      {suggestion}
-                    </button>
-                  ))}
+                  <span className="suggestions-label">Coba tanyakan:</span>
+                  <div className="suggestions-grid">
+                    {suggestions.map((suggestion) => (
+                      <button key={suggestion} onClick={() => send(suggestion)} className="suggestion-chip">
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
               <div ref={messagesEndRef} />
             </div>
 
-            <form className="chat-input" onSubmit={submit}>
-              <input
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-                placeholder="Tanyakan paket, hotel, atau budget Anda..."
-                aria-label="Pertanyaan untuk Tanya AI"
-              />
-              <button disabled={!input.trim()} aria-label="Kirim pertanyaan">
-                <Send size={16} />
-              </button>
-              <small className="muted text-center">
-                Rekomendasi dihitung otomatis dari data katalog Supabase terbaru.
+            <form className="chat-input-branded" onSubmit={submit}>
+              <div className="chat-input-row">
+                <input
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  placeholder="Tanya tentang paket ini..."
+                  aria-label="Pertanyaan untuk Tanya AI"
+                />
+                <button type="submit" disabled={!input.trim()} aria-label="Kirim pertanyaan" className="chat-send-btn">
+                  <Send size={15} />
+                </button>
+              </div>
+              <small className="chat-gemini-note">
+                Menggunakan Google Gemini (gratis). Jika AI sibuk, jawaban otomatis dari sistem analitik.
               </small>
             </form>
           </aside>

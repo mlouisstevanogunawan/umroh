@@ -1,21 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState, useId } from "react";
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Banknote,
+  Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   CreditCard,
   ExternalLink,
   FileText,
   Info,
-  QrCode,
+  MapPin,
+  Phone,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -31,16 +36,24 @@ import {
   type MidtransSnapResult,
 } from "@/lib/midtrans";
 
-type Traveler = { name: string; phone: string; gender: string; relation: string };
-const emptyTraveler = (): Traveler => ({
+type Traveler = {
+  name: string;
+  phone: string;
+  gender: "Laki-laki" | "Perempuan";
+  relation: string;
+};
+
+const emptyTraveler = (relation = "Diri Sendiri"): Traveler => ({
   name: "",
   phone: "",
   gender: "Laki-laki",
-  relation: "Diri Sendiri",
+  relation,
 });
 
 export default function BookingPage() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const personalBookingId = useId();
   const {
     packages,
     packagesLoading,
@@ -52,14 +65,29 @@ export default function BookingPage() {
 
   const pkg = packages.find((item) => item.id === id);
 
+  // Stepper state: 1 = Data Jamaah, 2 = Pembayaran, 3 = Selesai / Instruksi
   const [step, setStep] = useState(1);
+
+  // Step 1: Traveler State
   const [travelers, setTravelers] = useState<Traveler[]>([emptyTraveler()]);
+  const [isPersonalBooking, setIsPersonalBooking] = useState(true);
+  const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({ 0: true });
   const [note, setNote] = useState("");
-  const [paymentGateway, setPaymentGateway] = useState<"midtrans" | "manual">("midtrans");
-  const [selectedBankIndex, setSelectedBankIndex] = useState(0);
-  const [paymentScheme, setPaymentScheme] = useState<"full" | "dp">("full");
+
+  // Step 2: Payment State
+  const [paymentScheme, setPaymentScheme] = useState<"dp" | "full">("dp");
   const [downPayment, setDownPayment] = useState(20);
+  const [selectedTenor, setSelectedTenor] = useState<12 | 24 | 36>(12);
+  const [paymentMethodType, setPaymentMethodType] = useState<"midtrans" | "manual" | "cash">("midtrans");
+  const [selectedBankIndex, setSelectedBankIndex] = useState(0);
+
+  // Step 3 & Transaction State
   const [bookingId, setBookingId] = useState("");
+  const [defaultBookingCode] = useState(
+    () =>
+      `MP-${new Date().getFullYear().toString().slice(-2)}${(new Date().getMonth() + 1).toString().padStart(2, "0")}${Math.random().toString(36).substring(2, 6).toUpperCase()}01`
+  );
+  const activeBookingId = bookingId || defaultBookingCode;
   const [file, setFile] = useState<File | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -70,6 +98,13 @@ export default function BookingPage() {
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
 
+  // Redirect countdown state for "Pesanan Sedang Diproses" (image copy 29.png)
+  const [showRedirectCountdown, setShowRedirectCountdown] = useState(false);
+  const [redirectSeconds, setRedirectSeconds] = useState(5);
+
+  // Transfer countdown timer (23h 59m 45s)
+  const [timeLeft, setTimeLeft] = useState(86390);
+
   // Load Midtrans Snap SDK in background on mount
   useEffect(() => {
     loadSnapScript()
@@ -77,31 +112,128 @@ export default function BookingPage() {
       .catch((err) => console.warn("Midtrans script loading warning:", err));
   }, []);
 
+  // Autofill Jamaah 1 if user logged in
+  useEffect(() => {
+    try {
+      const storedName = localStorage.getItem("umrahqu-name");
+      const storedPhone = localStorage.getItem("umrahqu-phone");
+      if (storedName && storedName !== "Jemaah" && isPersonalBooking) {
+        setTravelers((prev) => {
+          if (!prev[0] || prev[0].name) return prev;
+          return [
+            {
+              ...prev[0],
+              name: storedName,
+              phone: storedPhone || prev[0].phone,
+            },
+            ...prev.slice(1),
+          ];
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, [isPersonalBooking]);
+
+  // Countdown timer effect for transfer deadline
+  useEffect(() => {
+    if (step !== 3 || paymentMethodType !== "manual") return;
+    const interval = setInterval(() => {
+      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [step, paymentMethodType]);
+
+  // Redirect countdown effect (image copy 29.png)
+  useEffect(() => {
+    if (!showRedirectCountdown) return;
+    if (redirectSeconds <= 0) {
+      router.push(`/tracking?code=${bookingId || activeBookingId}`);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setRedirectSeconds((s) => s - 1);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [showRedirectCountdown, redirectSeconds, bookingId, activeBookingId, router]);
+
   if (!pkg) {
     return (
       <div className="page-width not-found">
         <h1>{packagesLoading ? "Memuat paket..." : "Paket tidak tersedia"}</h1>
-        <p>{packagesError || "Paket ini tidak ditemukan atau sudah tidak aktif."}</p>
-        <Link className="button button-primary" href="/">
+        <p>{packagesError || "Paket ini tidak ditemukan atau sudah tidak aktif di database Supabase."}</p>
+        <Link className="button button-primary" href="/#paket">
           Kembali ke Katalog Paket
         </Link>
       </div>
     );
   }
 
-  const selectedBank = bankAccounts[selectedBankIndex] || bankAccounts[0] || {
-    bank: "Bank Syariah Indonesia (BSI)",
-    owner: "PT An Nahl Mandiri Berkah",
-    number: "7123456789",
-  };
+  // Live bank accounts from database or default
+  const defaultBankAccounts = [
+    {
+      bank: "Bank Syariah Indonesia (BSI)",
+      owner: "PT An Nahl Mandiri Berkah",
+      number: "7637456cb3",
+    },
+    {
+      bank: "Bank Rakyat Indonesia (BRI)",
+      owner: "PT An Nahl Mandiri Berkah",
+      number: "1212122124",
+    },
+    {
+      bank: "Bank Mandiri",
+      owner: "PT An Nahl Mandiri Berkah",
+      number: "1420018899001",
+    },
+    {
+      bank: "Bank Central Asia (BCA)",
+      owner: "PT An Nahl Mandiri Berkah",
+      number: "7310899123",
+    },
+  ];
 
+  const banks = bankAccounts.length > 0 ? bankAccounts : defaultBankAccounts;
+  const selectedBank = banks[selectedBankIndex] || banks[0];
+
+  // Financial calculations
   const total = pkg.price * travelers.length;
+  const cashbackTotal = (pkg.cashback || 0) * travelers.length;
   const dpAmount =
     paymentScheme === "full" ? total : Math.round((total * downPayment) / 100);
-  const activeBookingId =
-    bookingId || `UQ-${Date.now().toString().slice(-8)}`;
+  const remainingInstallment = total - dpAmount;
+  const monthlyInstallment = Math.ceil(remainingInstallment / selectedTenor);
 
-  const updateTraveler = (index: number, field: keyof Traveler, value: string) => {
+  const toggleAccordion = (index: number) => {
+    setExpandedCards((prev) => ({
+      ...prev,
+      [index]: !prev[index],
+    }));
+  };
+
+  const handlePassengerCountChange = (delta: number) => {
+    const newCount = travelers.length + delta;
+    if (newCount < 1 || newCount > 20) return;
+
+    if (delta > 0) {
+      setTravelers((prev) => [
+        ...prev,
+        emptyTraveler(prev.length === 0 ? "Diri Sendiri" : "Keluarga"),
+      ]);
+      setExpandedCards((prev) => ({
+        ...prev,
+        [newCount - 1]: true,
+      }));
+    } else {
+      setTravelers((prev) => prev.slice(0, -1));
+    }
+  };
+
+  const updateTraveler = (
+    index: number,
+    field: keyof Traveler,
+    value: string
+  ) => {
     setTravelers((current) =>
       current.map((traveler, i) =>
         i === index ? { ...traveler, [field]: value } : traveler
@@ -109,13 +241,18 @@ export default function BookingPage() {
     );
   };
 
+  const isTravelerComplete = (person: Traveler) => {
+    return person.name.trim().length >= 3 && person.phone.trim().length >= 8;
+  };
+
   const proceedToPayment = () => {
     setError("");
-    const invalid = travelers.some(
-      (person) => person.name.trim().length < 3 || person.phone.trim().length < 8
-    );
-    if (invalid) {
-      setError("Mohon lengkapi nama lengkap (min 3 huruf) dan nomor HP/WhatsApp setiap jemaah.");
+    const invalidIndex = travelers.findIndex((p) => !isTravelerComplete(p));
+    if (invalidIndex !== -1) {
+      setError(
+        `Mohon lengkapi nama lengkap (min. 3 karakter) dan nomor telepon (min. 8 angka) untuk Jamaah ${invalidIndex + 1}.`
+      );
+      setExpandedCards((prev) => ({ ...prev, [invalidIndex]: true }));
       return;
     }
     setStep(2);
@@ -142,15 +279,16 @@ export default function BookingPage() {
         price: total,
         createdAt: new Date().toISOString(),
         status: "Menunggu",
-        travelers: travelers.map(({ name, phone, gender }) => ({
+        travelers: travelers.map(({ name, phone, gender, relation }) => ({
           name,
           phone,
           gender,
+          relation,
         })),
-        paymentMethod: `Midtrans Sandbox (${paymentScheme === "full" ? "Lunas 100%" : `DP ${downPayment}%`})`,
+        paymentMethod: `Midtrans Sandbox (${paymentScheme === "full" ? "Bayar Penuh" : `Cicilan DP ${downPayment}%`})`,
       });
 
-      // 2. Request Midtrans Snap Token from our Next.js API
+      // 2. Request Midtrans Snap Token
       const tokenRes = await fetch("/api/midtrans/token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -187,13 +325,12 @@ export default function BookingPage() {
       // 4. Trigger Midtrans Snap popup
       window.snap.pay(tokenData.token, {
         onSuccess: async (result) => {
-          console.log("Midtrans payment success:", result);
           setMidtransResult(result);
           setSuccess("Pembayaran berhasil diverifikasi secara instan oleh Midtrans!");
           setStep(3);
           setBusy(false);
+          setShowRedirectCountdown(true);
 
-          // Trigger server-side status verification and sync to Supabase
           try {
             await fetch(`/api/midtrans/status?order_id=${result.order_id}`);
           } catch (syncErr) {
@@ -201,11 +338,8 @@ export default function BookingPage() {
           }
         },
         onPending: async (result) => {
-          console.log("Midtrans payment pending:", result);
           setMidtransResult(result);
-          setSuccess(
-            "Pesanan telah dibuat. Silakan selesaikan pembayaran sesuai instruksi Virtual Account / QRIS yang dipilih."
-          );
+          setSuccess("Pesanan dibuat. Selesaikan pembayaran sesuai Virtual Account / QRIS yang dipilih.");
           setStep(3);
           setBusy(false);
 
@@ -216,20 +350,17 @@ export default function BookingPage() {
           }
         },
         onError: (result) => {
-          console.error("Midtrans payment error:", result);
           setMidtransResult(result);
-          setError("Pembayaran ditolak atau terjadi kendala pada Midtrans. Silakan coba kembali.");
+          setError("Pembayaran ditolak atau terjadi kendala pada Midtrans Sandbox.");
           setBusy(false);
         },
         onClose: () => {
-          console.log("Midtrans modal closed without completion");
           setStep(3);
           setBusy(false);
           setStatusMessage("");
         },
       });
     } catch (reason) {
-      console.error("Midtrans flow error:", reason);
       setError(
         reason instanceof Error
           ? reason.message
@@ -240,7 +371,7 @@ export default function BookingPage() {
   };
 
   /**
-   * Manual Transfer Booking creation (alternative fallback)
+   * Manual Bank Transfer Booking
    */
   const handleManualBooking = async () => {
     setBusy(true);
@@ -254,12 +385,50 @@ export default function BookingPage() {
         price: total,
         createdAt: new Date().toISOString(),
         status: "Menunggu",
-        travelers: travelers.map(({ name, phone, gender }) => ({
+        travelers: travelers.map(({ name, phone, gender, relation }) => ({
           name,
           phone,
           gender,
+          relation,
         })),
-        paymentMethod: `Transfer Manual ${selectedBank.bank} (${paymentScheme === "full" ? "Bayar Penuh" : `DP ${downPayment}%`})`,
+        paymentMethod: `Transfer Bank ${selectedBank.bank} (${paymentScheme === "full" ? "Bayar Penuh" : `Cicilan DP ${downPayment}%`})`,
+      });
+      setBookingId(newId);
+      setStep(3);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Pemesanan gagal dibuat. Silakan coba lagi."
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * Cash at Office Booking
+   */
+  const handleCashBooking = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const newId = activeBookingId;
+      await addBooking({
+        id: newId,
+        packageId: pkg.id,
+        packageName: pkg.name,
+        price: total,
+        createdAt: new Date().toISOString(),
+        status: "Menunggu",
+        travelers: travelers.map(({ name, phone, gender, relation }) => ({
+          name,
+          phone,
+          gender,
+          relation,
+        })),
+        paymentMethod: `Tunai di Kantor Cabang (${paymentScheme === "full" ? "Bayar Penuh" : `Cicilan DP ${downPayment}%`})`,
       });
       setBookingId(newId);
       setStep(3);
@@ -296,9 +465,8 @@ export default function BookingPage() {
     setError("");
     try {
       await updateBookingProof(bookingId || activeBookingId, file);
-      setSuccess(
-        "Bukti transfer berhasil dikirim! Tim operasional travel akan segera memverifikasi pembayaran Anda."
-      );
+      setSuccess("Bukti transfer berhasil dikirim! Admin travel akan segera memverifikasi pesanan Anda.");
+      setShowRedirectCountdown(true);
     } catch (reason) {
       setError(
         reason instanceof Error ? reason.message : "Bukti pembayaran gagal diunggah."
@@ -318,7 +486,8 @@ export default function BookingPage() {
       const data = await res.json();
       if (res.ok && data.transaction_status) {
         if (data.is_success) {
-          setSuccess("Pembayaran telah berstatus Lunas! Data jemaah telah terkonfirmasi otomatis.");
+          setSuccess("Pembayaran telah berstatus Lunas! Data jemaah telah terkonfirmasi otomatis di database.");
+          setShowRedirectCountdown(true);
         } else if (data.transaction_status === "pending") {
           setStatusMessage("Status Midtrans: Menunggu penyelesaian pembayaran oleh jemaah.");
         }
@@ -332,8 +501,16 @@ export default function BookingPage() {
     }
   };
 
+  const formatSecondsToTime = (seconds: number) => {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+  };
+
   return (
     <div className="page-width booking-page">
+      {/* Breadcrumb Navigation */}
       <nav className="breadcrumbs" aria-label="Jejak navigasi">
         <Link href="/">Beranda</Link>
         <span>/</span>
@@ -342,315 +519,487 @@ export default function BookingPage() {
         <b>Pemesanan &amp; Pembayaran</b>
       </nav>
 
-      {/* Stepper Progress */}
-      <div className="stepper card">
-        <div className={step >= 1 ? "active" : ""}>
-          <span>{step > 1 ? <Check size={16} /> : "1"}</span>
-          <b>Data Jemaah</b>
+      {/* Stepper Progress Header */}
+      <div className="booking-stepper-header card">
+        <div className={`step-item ${step >= 1 ? "active" : ""}`}>
+          <span className="step-circle">{step > 1 ? <Check size={16} /> : "1"}</span>
+          <div className="step-text">
+            <b>Data Jamaah</b>
+            <small>Identitas &amp; Paspor</small>
+          </div>
         </div>
-        <i className={step > 1 ? "active" : ""} />
-        <div className={step >= 2 ? "active" : ""}>
-          <span>{step > 2 ? <Check size={16} /> : "2"}</span>
-          <b>Metode Pembayaran</b>
+        <div className={`step-divider ${step > 1 ? "active" : ""}`} />
+        <div className={`step-item ${step >= 2 ? "active" : ""}`}>
+          <span className="step-circle">{step > 2 ? <Check size={16} /> : "2"}</span>
+          <div className="step-text">
+            <b>Pembayaran</b>
+            <small>Skema &amp; Metode</small>
+          </div>
         </div>
-        <i className={step > 2 ? "active" : ""} />
-        <div className={step >= 3 ? "active" : ""}>
-          <span>3</span>
-          <b>Konfirmasi &amp; Bayar</b>
+        <div className={`step-divider ${step > 2 ? "active" : ""}`} />
+        <div className={`step-item ${step >= 3 ? "active" : ""}`}>
+          <span className="step-circle">3</span>
+          <div className="step-text">
+            <b>Selesai</b>
+            <small>Instruksi &amp; Konfirmasi</small>
+          </div>
         </div>
       </div>
 
       <div className="booking-layout">
+        {/* Main Form Area */}
         <div className="booking-main">
-          {/* STEP 1: Traveler Data */}
+          {/* ========================================================= */}
+          {/* STEP 1: Data Jamaah (matching image copy 9.png)            */}
+          {/* ========================================================= */}
           {step === 1 && (
             <div className="step-container tab-fade-in">
-              <section className="card passenger-count">
-                <div className="passenger-count-header">
-                  <h3>
-                    <Users size={18} /> Jumlah Jemaah Yang Didaftarkan
-                  </h3>
-                  <p className="muted small">
-                    Tambahkan keluarga atau kerabat yang akan berangkat bersama Anda.
-                  </p>
+              {/* Jumlah Jamaah Counter Card */}
+              <section className="card passenger-counter-card">
+                <div className="passenger-counter-top">
+                  <div>
+                    <h3>
+                      <Users size={20} className="text-gold" /> Jumlah Jamaah
+                    </h3>
+                    <p className="muted small">Maksimal 20 Jamaah dalam 1 kali pemesanan.</p>
+                  </div>
+                  <div className="stepper-counter-box">
+                    <button
+                      type="button"
+                      aria-label="Kurangi jemaah"
+                      disabled={travelers.length <= 1}
+                      onClick={() => handlePassengerCountChange(-1)}
+                      className="counter-btn"
+                    >
+                      −
+                    </button>
+                    <span className="counter-val">{travelers.length}</span>
+                    <button
+                      type="button"
+                      aria-label="Tambah jemaah"
+                      disabled={travelers.length >= 20}
+                      onClick={() => handlePassengerCountChange(1)}
+                      className="counter-btn"
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
-                <div className="count-control">
-                  <button
-                    type="button"
-                    aria-label="Kurangi jemaah"
-                    disabled={travelers.length <= 1}
-                    onClick={() => setTravelers((current) => current.slice(0, -1))}
-                  >
-                    −
-                  </button>
-                  <strong>{travelers.length}</strong>
-                  <button
-                    type="button"
-                    aria-label="Tambah jemaah"
-                    disabled={travelers.length >= 20}
-                    onClick={() => setTravelers((current) => [...current, emptyTraveler()])}
-                  >
-                    +
-                  </button>
-                  <small className="muted">Orang (Maks 20)</small>
+
+                {/* Personal order toggle */}
+                <div className="personal-order-toggle">
+                  <label htmlFor={personalBookingId} className="toggle-label-wrap">
+                    <input
+                      id={personalBookingId}
+                      type="checkbox"
+                      checked={isPersonalBooking}
+                      onChange={(e) => {
+                        setIsPersonalBooking(e.target.checked);
+                        if (e.target.checked && travelers[0]) {
+                          updateTraveler(0, "relation", "Diri Sendiri");
+                        }
+                      }}
+                    />
+                    <span className="toggle-switch-ui" />
+                    <span className="toggle-text">
+                      <b>Saya memesan untuk diri sendiri</b>
+                      <small className="muted">Data Jamaah 1 akan otomatis dicatat sebagai pemesan utama.</small>
+                    </span>
+                  </label>
                 </div>
               </section>
 
-              {travelers.map((person, index) => (
-                <section className="card traveler-card" key={index}>
-                  <div className="traveler-heading">
-                    <span className="traveler-number">{index + 1}</span>
-                    <div>
-                      <b>
-                        Jemaah {index + 1} {person.name ? `— ${person.name}` : ""}
-                      </b>
-                      <small className="muted">Pastikan nama dan ejaan sesuai KTP / Paspor</small>
-                    </div>
-                  </div>
-                  <div className="traveler-form">
-                    <label>
-                      Nama Lengkap (sesuai Paspor / KTP) *
-                      <input
-                        value={person.name}
-                        onChange={(event) => updateTraveler(index, "name", event.target.value)}
-                        placeholder="Contoh: Muhammad Fauzi"
-                        required
-                      />
-                    </label>
+              {/* Accordion Travelers Cards */}
+              <div className="travelers-accordion-stack">
+                {travelers.map((person, index) => {
+                  const isComplete = isTravelerComplete(person);
+                  const isExpanded = !!expandedCards[index];
 
-                    <label>
-                      No. Telepon / WhatsApp Aktif *
-                      <input
-                        type="tel"
-                        value={person.phone}
-                        onChange={(event) => updateTraveler(index, "phone", event.target.value)}
-                        placeholder="Contoh: 08123456789"
-                        required
-                      />
-                    </label>
-
-                    <fieldset>
-                      <legend>Jenis Kelamin *</legend>
-                      <div className="gender-options">
-                        <button
-                          type="button"
-                          className={person.gender === "Laki-laki" ? "selected" : ""}
-                          onClick={() => updateTraveler(index, "gender", "Laki-laki")}
-                        >
-                          Laki-laki
-                        </button>
-                        <button
-                          type="button"
-                          className={person.gender === "Perempuan" ? "selected" : ""}
-                          onClick={() => updateTraveler(index, "gender", "Perempuan")}
-                        >
-                          Perempuan
-                        </button>
-                      </div>
-                    </fieldset>
-
-                    <label>
-                      Hubungan dengan Pemesan
-                      <select
-                        value={person.relation}
-                        onChange={(event) => updateTraveler(index, "relation", event.target.value)}
+                  return (
+                    <section className="card traveler-accordion-card" key={index}>
+                      <button
+                        type="button"
+                        className="accordion-header"
+                        onClick={() => toggleAccordion(index)}
+                        aria-expanded={isExpanded}
                       >
-                        <option>Diri Sendiri</option>
-                        <option>Pasangan (Suami / Istri)</option>
-                        <option>Orang Tua (Ayah / Ibu)</option>
-                        <option>Anak</option>
-                        <option>Saudara Kandung</option>
-                        <option>Lainnya</option>
-                      </select>
-                    </label>
-                  </div>
-                </section>
-              ))}
+                        <div className="accordion-title-left">
+                          <span className="traveler-index-badge">{index + 1}</span>
+                          <div>
+                            <b>
+                              Jamaah {index + 1}
+                              {person.name ? ` — ${person.name}` : ""}
+                            </b>
+                            <small className="muted">
+                              {person.relation || "Diri Sendiri"} · {person.gender}
+                            </small>
+                          </div>
+                        </div>
 
+                        <div className="accordion-header-right">
+                          {isComplete ? (
+                            <span className="badge-lengkap">
+                              <Check size={13} /> Lengkap
+                            </span>
+                          ) : (
+                            <span className="badge-belum">
+                              <AlertCircle size={13} /> Belum Lengkap
+                            </span>
+                          )}
+                          <span className="accordion-arrow">
+                            {isExpanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                          </span>
+                        </div>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="accordion-body tab-fade-in">
+                          <div className="traveler-form-grid">
+                            <label className="form-group">
+                              <span>Nama Lengkap (sesuai Paspor / KTP) *</span>
+                              <input
+                                type="text"
+                                value={person.name}
+                                onChange={(e) => updateTraveler(index, "name", e.target.value)}
+                                placeholder="Contoh: Muhammad Fauzi"
+                                required
+                              />
+                            </label>
+
+                            <label className="form-group">
+                              <span>No. Telepon / WhatsApp Aktif *</span>
+                              <input
+                                type="tel"
+                                value={person.phone}
+                                onChange={(e) => updateTraveler(index, "phone", e.target.value)}
+                                placeholder="Contoh: 08123456789"
+                                required
+                              />
+                            </label>
+
+                            <div className="form-group">
+                              <span>Jenis Kelamin *</span>
+                              <div className="gender-pills-row">
+                                <button
+                                  type="button"
+                                  className={`gender-pill ${person.gender === "Laki-laki" ? "active" : ""}`}
+                                  onClick={() => updateTraveler(index, "gender", "Laki-laki")}
+                                >
+                                  Laki-laki
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`gender-pill ${person.gender === "Perempuan" ? "active" : ""}`}
+                                  onClick={() => updateTraveler(index, "gender", "Perempuan")}
+                                >
+                                  Perempuan
+                                </button>
+                              </div>
+                            </div>
+
+                            <label className="form-group">
+                              <span>Hubungan dengan Pemesan *</span>
+                              <select
+                                value={person.relation}
+                                onChange={(e) => updateTraveler(index, "relation", e.target.value)}
+                              >
+                                <option value="Diri Sendiri">Diri Sendiri</option>
+                                <option value="Pasangan (Suami / Istri)">Pasangan (Suami / Istri)</option>
+                                <option value="Orang Tua (Ayah / Ibu)">Orang Tua (Ayah / Ibu)</option>
+                                <option value="Anak">Anak</option>
+                                <option value="Saudara Kandung">Saudara Kandung</option>
+                                <option value="Lainnya">Lainnya / Kerabat</option>
+                              </select>
+                            </label>
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+
+              {/* Catatan Khusus Card */}
               <section className="card note-card">
                 <label>
-                  Catatan Khusus untuk Travel <small>(opsional)</small>
+                  <b>Catatan Khusus untuk Travel Penyelenggara</b>
+                  <small className="muted"> (Opsional - kursi roda, diet khusus, sekamar bersama, dll)</small>
                   <textarea
+                    rows={3}
                     value={note}
-                    onChange={(event) => setNote(event.target.value)}
-                    placeholder="Contoh: Permintaan kamar khusus, kebutuhan kursi roda, atau alergi makanan..."
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Contoh: Permintaan kursi roda untuk orang tua dan kamar sekamar bersama keluarga."
                   />
                 </label>
               </section>
 
               {error && (
                 <div className="error-message" role="alert">
-                  <XCircle size={15} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 6 }} />
-                  {error}
+                  <XCircle size={16} />
+                  <span>{error}</span>
                 </div>
               )}
 
-              <button className="button button-primary button-full" onClick={proceedToPayment}>
-                Lanjutkan ke Metode Pembayaran <ArrowRight size={16} />
+              <button
+                type="button"
+                className="button button-primary button-full button-lg"
+                onClick={proceedToPayment}
+              >
+                <span>Lanjut ke Pembayaran</span>
+                <ArrowRight size={18} />
               </button>
             </div>
           )}
 
-          {/* STEP 2: Payment Method */}
+          {/* ========================================================= */}
+          {/* STEP 2: Pembayaran (matching image copy 25 & 26.png)       */}
+          {/* ========================================================= */}
           {step === 2 && (
             <div className="step-container tab-fade-in">
-              {/* Payment Gateway Selector */}
-              <section className="card payment-gateway-card">
-                <div className="card-heading">
-                  <div>
-                    <span className="eyebrow">METODE PEMBAYARAN RESMI</span>
-                    <h2>Pilih Cara Pembayaran</h2>
-                    <p className="muted">
-                      Tersedia pembayaran otomatis instan via Midtrans Sandbox dan transfer manual.
+              {/* Skema Pembayaran Section */}
+              <section className="card scheme-selection-card">
+                <div className="card-heading-clean">
+                  <span className="eyebrow">SKEMA PEMBAYARAN FLEKSIBEL</span>
+                  <h2>Pilih Skema Pembayaran</h2>
+                  <p className="muted small">Tersedia skema cicilan syariah tanpa riba atau bayar lunas langsung.</p>
+                </div>
+
+                <div className="scheme-cards-row">
+                  {/* Card 1: Cicilan Fleksibel */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className={`scheme-card-box ${paymentScheme === "dp" ? "selected" : ""}`}
+                    onClick={() => setPaymentScheme("dp")}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") setPaymentScheme("dp");
+                    }}
+                  >
+                    <div className="scheme-card-header">
+                      <span className="scheme-badge-dp">DP MULAI 10%</span>
+                      {paymentScheme === "dp" && <span className="selected-indicator"><Check size={14} /></span>}
+                    </div>
+                    <b>Cicilan Fleksibel</b>
+                    <p className="muted small">
+                      Bayar DP sekarang, cicil sisanya fleksibel tanpa bunga/riba hingga menjelang keberangkatan.
+                    </p>
+                  </div>
+
+                  {/* Card 2: Bayar Penuh */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className={`scheme-card-box ${paymentScheme === "full" ? "selected" : ""}`}
+                    onClick={() => setPaymentScheme("full")}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") setPaymentScheme("full");
+                    }}
+                  >
+                    <div className="scheme-card-header">
+                      <span className="scheme-badge-full">SEKALI BAYAR</span>
+                      {paymentScheme === "full" && <span className="selected-indicator"><Check size={14} /></span>}
+                    </div>
+                    <b>Bayar Penuh</b>
+                    <p className="muted small">
+                      Selesaikan 100% biaya paket sekaligus dalam 1 kali transaksi untuk kepastian instan.
                     </p>
                   </div>
                 </div>
 
-                <div className="gateway-options-grid">
-                  <button
-                    type="button"
-                    className={`gateway-option${paymentGateway === "midtrans" ? " selected" : ""}`}
-                    onClick={() => setPaymentGateway("midtrans")}
-                  >
-                    <div className="gateway-top">
-                      <div className="gateway-icon-badge midtrans">
-                        <Sparkles size={18} />
-                      </div>
-                      <div className="gateway-meta">
-                        <div className="gateway-title-row">
-                          <b>Midtrans Payment Gateway</b>
-                          <span className="badge-sandbox">Sandbox Active</span>
-                        </div>
-                        <small className="muted">
-                          Virtual Account (BCA, Mandiri, BNI, BRI, Permata), QRIS (GoPay/ShopeePay), Kartu Kredit
-                        </small>
-                      </div>
+                {/* Cicilan Details Controls if DP is selected */}
+                {paymentScheme === "dp" && (
+                  <div className="dp-controls-container tab-fade-in">
+                    <div className="dp-slider-header">
+                      <span>Tentukan Besaran Uang Muka (DP):</span>
+                      <strong className="text-gold">
+                        DP {downPayment}% · {formatRupiah(dpAmount)}
+                      </strong>
                     </div>
-                    <div className="gateway-perks">
-                      <span><Check size={12} /> Verifikasi Otomatis Instan</span>
-                      <span><Check size={12} /> Tanpa Unggah Bukti Manual</span>
-                      <span><Check size={12} /> Aman Berizin BI</span>
-                    </div>
-                  </button>
 
-                  <button
-                    type="button"
-                    className={`gateway-option${paymentGateway === "manual" ? " selected" : ""}`}
-                    onClick={() => setPaymentGateway("manual")}
-                  >
-                    <div className="gateway-top">
-                      <div className="gateway-icon-badge manual">
-                        <Banknote size={18} />
-                      </div>
-                      <div className="gateway-meta">
-                        <b>Transfer Rekening Manual</b>
-                        <small className="muted">
-                          Transfer langsung ke rekening korporat PT An Nahl Mandiri Berkah
-                        </small>
-                      </div>
-                    </div>
-                    <div className="gateway-perks">
-                      <span><Check size={12} /> BSI, Mandiri, BCA</span>
-                      <span><Check size={12} /> Verifikasi Admin Manual</span>
-                    </div>
-                  </button>
-                </div>
+                    <input
+                      type="range"
+                      min="10"
+                      max="50"
+                      step="10"
+                      value={downPayment}
+                      onChange={(e) => setDownPayment(Number(e.target.value))}
+                      className="range-slider"
+                      aria-label="Pilih persentase DP"
+                    />
 
-                {/* Midtrans Sandbox Testing Banner */}
-                {paymentGateway === "midtrans" && (
-                  <div className="midtrans-info-box">
-                    <div className="midtrans-info-header">
-                      <Info size={16} />
-                      <b>Mode Uji Coba: Midtrans Sandbox {snapReady ? "(Snap Siap)" : "(Memuat...)"}</b>
-                    </div>
-                    <p className="small muted">
-                      Sistem terhubung ke Midtrans Sandbox Client Key <code>Mid-client-3VmmM...</code>. Anda dapat memilih Virtual Account atau QRIS pada jendela popup Snap dan menyimulasikan pembayaran berhasil melalui Midtrans Payment Simulator.
-                    </p>
-                    <div className="midtrans-channels-strip">
-                      <span className="channel-tag"><CreditCard size={12} style={{ marginRight: 4 }} /> BCA VA</span>
-                      <span className="channel-tag"><CreditCard size={12} style={{ marginRight: 4 }} /> Mandiri Bill</span>
-                      <span className="channel-tag"><CreditCard size={12} style={{ marginRight: 4 }} /> BNI VA</span>
-                      <span className="channel-tag"><CreditCard size={12} style={{ marginRight: 4 }} /> BRI VA</span>
-                      <span className="channel-tag"><CreditCard size={12} style={{ marginRight: 4 }} /> Permata VA</span>
-                      <span className="channel-tag"><QrCode size={12} style={{ marginRight: 4 }} /> QRIS GoPay</span>
-                      <span className="channel-tag"><QrCode size={12} style={{ marginRight: 4 }} /> ShopeePay</span>
-                      <span className="channel-tag"><CreditCard size={12} style={{ marginRight: 4 }} /> Visa / Mastercard</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Manual Bank List if manual is chosen */}
-                {paymentGateway === "manual" && (
-                  <div className="manual-bank-wrap">
-                    <h3>Pilih Rekening Tujuan Transfer</h3>
-                    <div className="bank-selection-grid">
-                      {bankAccounts.map((account, idx) => (
+                    {/* Quick percentage buttons */}
+                    <div className="dp-quick-buttons">
+                      {[10, 20, 30, 40, 50].map((pct) => (
                         <button
-                          key={account.number}
+                          key={pct}
                           type="button"
-                          className={`bank-card-button${selectedBankIndex === idx ? " selected" : ""}`}
-                          onClick={() => setSelectedBankIndex(idx)}
+                          className={`dp-quick-btn ${downPayment === pct ? "active" : ""}`}
+                          onClick={() => setDownPayment(pct)}
                         >
-                          <div className="bank-header">
-                            <Banknote size={16} />
-                            <b>{account.bank}</b>
-                          </div>
-                          <div className="bank-number-preview">{account.number}</div>
-                          <small className="muted">{account.owner}</small>
+                          {pct}%
                         </button>
                       ))}
                     </div>
+
+                    {/* Tenor Options */}
+                    <div className="tenor-selection-section">
+                      <label className="tenor-label">Pilihan Tenor Cicilan Pelunasan:</label>
+                      <div className="tenor-cards-grid">
+                        {([12, 24, 36] as const).map((months) => {
+                          const perMonth = Math.ceil(remainingInstallment / months);
+                          const isSelected = selectedTenor === months;
+
+                          return (
+                            <button
+                              key={months}
+                              type="button"
+                              className={`tenor-card ${isSelected ? "selected" : ""}`}
+                              onClick={() => setSelectedTenor(months)}
+                            >
+                              <span className="tenor-months">{months} Bulan</span>
+                              <strong className="tenor-amount">{formatRupiah(perMonth)}</strong>
+                              <small className="muted">per bulan</small>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
+              </section>
 
-                {/* Payment Scheme (Full vs DP) */}
-                <h3 className="scheme-heading">Skema Pembayaran</h3>
-                <div className="payment-scheme-grid">
-                  <button
-                    type="button"
-                    className={`scheme-card${paymentScheme === "full" ? " selected" : ""}`}
-                    onClick={() => setPaymentScheme("full")}
-                  >
-                    <b>Bayar Lunas (100%)</b>
-                    <small>Selesaikan seluruh biaya paket langsung sekarang</small>
-                  </button>
-                  <button
-                    type="button"
-                    className={`scheme-card${paymentScheme === "dp" ? " selected" : ""}`}
-                    onClick={() => setPaymentScheme("dp")}
-                  >
-                    <b>Uang Muka (DP) Dulu</b>
-                    <small>Amankan kursi sekarang, pelunasan bertahap</small>
-                  </button>
+              {/* Metode Pembayaran Section */}
+              <section className="card payment-method-card">
+                <div className="card-heading-clean">
+                  <span className="eyebrow">METODE PEMBAYARAN RESMI</span>
+                  <h2>Pilih Cara Pembayaran</h2>
+                  <p className="muted small">Pilih metode yang paling nyaman dan aman untuk Anda.</p>
                 </div>
 
-                {paymentScheme === "dp" && (
-                  <div className="dp-control-wrap">
-                    <label className="range-label">
-                      <span>Besaran Uang Muka (DP):</span>
-                      <strong>{downPayment}% · {formatRupiah(dpAmount)}</strong>
-                      <input
-                        type="range"
-                        min="10"
-                        max="50"
-                        step="10"
-                        value={downPayment}
-                        onChange={(event) => setDownPayment(Number(event.target.value))}
-                      />
-                    </label>
-                    <div className="installment-grid">
-                      <div>
-                        Cicilan 3x
-                        <small>{formatRupiah(Math.ceil((total - dpAmount) / 3))}/bln</small>
+                <div className="method-options-list">
+                  {/* Option 1: Midtrans Sandbox */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className={`method-option-card ${paymentMethodType === "midtrans" ? "selected" : ""}`}
+                    onClick={() => setPaymentMethodType("midtrans")}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") setPaymentMethodType("midtrans");
+                    }}
+                  >
+                    <div className="method-left">
+                      <div className="method-icon-box midtrans">
+                        <Sparkles size={20} />
                       </div>
-                      <div>
-                        Cicilan 6x
-                        <small>{formatRupiah(Math.ceil((total - dpAmount) / 6))}/bln</small>
+                      <div className="method-info">
+                        <div className="method-title-badge">
+                          <b>Midtrans Payment Gateway</b>
+                          <span className="badge-sandbox">Sandbox Active {snapReady ? "✓" : "..."}</span>
+                        </div>
+                        <p className="muted small">
+                          Virtual Account (BCA, Mandiri, BNI, BRI, Permata), QRIS (GoPay/ShopeePay), Kartu Kredit
+                        </p>
+                        <div className="method-tags">
+                          <span>BCA VA</span>
+                          <span>Mandiri Bill</span>
+                          <span>BRI VA</span>
+                          <span>QRIS</span>
+                          <span>Instant</span>
+                        </div>
                       </div>
-                      <div>
-                        Cicilan 12x
-                        <small>{formatRupiah(Math.ceil((total - dpAmount) / 12))}/bln</small>
+                    </div>
+                    <div className="method-radio">
+                      <span className={`custom-radio ${paymentMethodType === "midtrans" ? "checked" : ""}`} />
+                    </div>
+                  </div>
+
+                  {/* Option 2: Transfer Bank Manual */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className={`method-option-card ${paymentMethodType === "manual" ? "selected" : ""}`}
+                    onClick={() => setPaymentMethodType("manual")}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") setPaymentMethodType("manual");
+                    }}
+                  >
+                    <div className="method-left">
+                      <div className="method-icon-box manual">
+                        <Banknote size={20} />
                       </div>
+                      <div className="method-info">
+                        <b>Transfer Rekening Bank Manual</b>
+                        <p className="muted small">
+                          Transfer langsung ke rekening korporat PT An Nahl Mandiri Berkah (BSI / BRI / Mandiri / BCA).
+                        </p>
+                        <div className="method-tags">
+                          <span>BSI</span>
+                          <span>BRI</span>
+                          <span>Mandiri</span>
+                          <span>BCA</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="method-radio">
+                      <span className={`custom-radio ${paymentMethodType === "manual" ? "checked" : ""}`} />
+                    </div>
+                  </div>
+
+                  {/* Option 3: Tunai / Bayar di Kantor */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className={`method-option-card ${paymentMethodType === "cash" ? "selected" : ""}`}
+                    onClick={() => setPaymentMethodType("cash")}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") setPaymentMethodType("cash");
+                    }}
+                  >
+                    <div className="method-left">
+                      <div className="method-icon-box cash">
+                        <Building2 size={20} />
+                      </div>
+                      <div className="method-info">
+                        <b>Tunai / Bayar di Kantor Cabang</b>
+                        <p className="muted small">
+                          Bayar langsung di kantor cabang resmi PT An Nahl Mandiri Berkah. Dapatkan kuitansi resmi bermaterai.
+                        </p>
+                        <div className="method-tags">
+                          <span>Graha An Nahl Jakarta</span>
+                          <span>Kuitansi Resmi</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="method-radio">
+                      <span className={`custom-radio ${paymentMethodType === "cash" ? "checked" : ""}`} />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sub-view if Manual Bank selected */}
+                {paymentMethodType === "manual" && (
+                  <div className="manual-bank-selector tab-fade-in">
+                    <label className="subheading-label">Pilih Rekening Tujuan Transfer:</label>
+                    <div className="bank-account-cards">
+                      {banks.map((b, idx) => (
+                        <div
+                          key={b.number}
+                          role="button"
+                          tabIndex={0}
+                          className={`bank-card-item ${selectedBankIndex === idx ? "selected" : ""}`}
+                          onClick={() => setSelectedBankIndex(idx)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") setSelectedBankIndex(idx)}
+                          }
+                        >
+                          <div className="bank-card-top">
+                            <Banknote size={16} className="text-gold" />
+                            <b>{b.bank}</b>
+                          </div>
+                          <div className="bank-card-num">{b.number}</div>
+                          <small className="muted">a.n. {b.owner}</small>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -658,206 +1007,266 @@ export default function BookingPage() {
 
               {error && (
                 <div className="error-message" role="alert">
-                  <XCircle size={15} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 6 }} />
-                  {error}
+                  <XCircle size={16} />
+                  <span>{error}</span>
                 </div>
               )}
-              {statusMessage && <div className="status-notice"><RefreshCw size={14} className="spin" /> {statusMessage}</div>}
+              {statusMessage && (
+                <div className="status-notice">
+                  <RefreshCw size={14} className="spin" />
+                  <span>{statusMessage}</span>
+                </div>
+              )}
 
-              <div className="booking-actions">
-                <button className="button button-outline" onClick={() => setStep(1)} disabled={busy}>
-                  <ArrowLeft size={15} /> Kembali ke Data Jemaah
+              {/* Navigation Action Buttons */}
+              <div className="booking-nav-buttons">
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={() => setStep(1)}
+                  disabled={busy}
+                >
+                  <ArrowLeft size={16} />
+                  <span>Kembali ke Data Jamaah</span>
                 </button>
-                {paymentGateway === "midtrans" ? (
+
+                {paymentMethodType === "midtrans" ? (
                   <button
+                    type="button"
                     className="button button-primary button-midtrans"
-                    disabled={busy}
                     onClick={handleMidtransPayment}
+                    disabled={busy}
                   >
-                    {busy ? "Menyiapkan Midtrans..." : `Bayar via Midtrans (${formatRupiah(dpAmount)})`} <ArrowRight size={15} />
+                    {busy ? "Menyiapkan Midtrans..." : `Bayar via Midtrans (${formatRupiah(dpAmount)})`}
+                    <ArrowRight size={16} />
+                  </button>
+                ) : paymentMethodType === "manual" ? (
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    onClick={handleManualBooking}
+                    disabled={busy}
+                  >
+                    {busy ? "Menyimpan Pesanan..." : "Lanjut ke Instruksi Transfer"}
+                    <ArrowRight size={16} />
                   </button>
                 ) : (
                   <button
+                    type="button"
                     className="button button-primary"
+                    onClick={handleCashBooking}
                     disabled={busy}
-                    onClick={handleManualBooking}
                   >
-                    {busy ? "Menyimpan ke Database..." : "Lanjut ke Instruksi Transfer"} <ArrowRight size={15} />
+                    {busy ? "Memproses..." : "Konfirmasi Pembayaran di Kantor"}
+                    <ArrowRight size={16} />
                   </button>
                 )}
               </div>
             </div>
           )}
 
-          {/* STEP 3: Confirmation / Receipt / Instructions */}
+          {/* ========================================================= */}
+          {/* STEP 3: Instruksi & Konfirmasi                            */}
+          {/* ========================================================= */}
           {step === 3 && (
             <div className="step-container tab-fade-in">
-              {/* Success Screen from Midtrans */}
-              {midtransResult && (midtransResult.transaction_status === "settlement" || midtransResult.transaction_status === "capture") ? (
-                <section className="card receipt-card tab-fade-in">
-                  <div className="receipt-success-badge">
-                    <CheckCircle2 size={42} className="text-green" />
-                    <h2>Pembayaran Berhasil!</h2>
-                    <p className="muted">
-                      Transaksi Anda telah diverifikasi otomatis oleh Midtrans Sandbox secara realtime.
-                    </p>
+              {/* Redirect Countdown Modal/Card (image copy 29.png) */}
+              {showRedirectCountdown && (
+                <section className="card redirect-countdown-card tab-fade-in">
+                  <div className="countdown-icon-circle">
+                    <RefreshCw size={32} className="spin text-gold" />
                   </div>
-
-                  <div className="receipt-box">
-                    <div className="receipt-row">
-                      <span>Nomor Pesanan</span>
-                      <b>{midtransResult.order_id || bookingId}</b>
-                    </div>
-                    <div className="receipt-row">
-                      <span>ID Transaksi Midtrans</span>
-                      <code>{midtransResult.transaction_id}</code>
-                    </div>
-                    <div className="receipt-row">
-                      <span>Metode Pembayaran</span>
-                      <b>{formatPaymentType(midtransResult.payment_type)}</b>
-                    </div>
-                    <div className="receipt-row">
-                      <span>Nominal Terbayar</span>
-                      <strong className="text-green">{formatRupiah(Number(midtransResult.gross_amount))}</strong>
-                    </div>
-                    <div className="receipt-row">
-                      <span>Waktu Transaksi</span>
-                      <small>{midtransResult.transaction_time || new Date().toLocaleString("id-ID")}</small>
-                    </div>
-                    <div className="receipt-row">
-                      <span>Status Pesanan</span>
-                      <span className="badge-lunas">LUNAS / DIKONFIRMASI</span>
-                    </div>
-                  </div>
-
-                  <div className="post-booking-links">
-                    <Link
-                      href={`/tracking?code=${bookingId || activeBookingId}`}
-                      className="button button-primary button-full"
-                    >
-                      <FileText size={16} /> Pantau Progres di Halaman Tracking
-                    </Link>
-                    <Link href="/dashboard" className="button button-outline button-full">
-                      Buka Dashboard Saya
-                    </Link>
-                  </div>
+                  <h3>Pesanan Sedang Diproses</h3>
+                  <p className="muted">
+                    Sistem sedang memverifikasi pesanan Anda. Anda akan dialihkan ke halaman pemantauan pesanan dalam{" "}
+                    <b>{redirectSeconds} detik</b>...
+                  </p>
+                  <Link
+                    href={`/tracking?code=${bookingId || activeBookingId}`}
+                    className="button button-primary button-small"
+                  >
+                    Lihat Pesanan Sekarang
+                  </Link>
                 </section>
-              ) : paymentGateway === "midtrans" ? (
-                /* Midtrans Pending / Order Created Card */
-                <section className="card midtrans-pending-card tab-fade-in">
-                  <div className="instruction-header">
-                    <span className="eyebrow">KODE PESANAN: {bookingId || activeBookingId}</span>
-                    <h2>
-                      <Clock size={18} style={{ display: "inline-block", verticalAlign: "middle", marginRight: 8, color: "var(--gold)" }} />
-                      Pembayaran via Midtrans Sandbox
-                    </h2>
-                    <p className="muted">
-                      Pesanan Anda telah tercatat di database Supabase dengan status <b>Menunggu</b>.
-                    </p>
-                  </div>
+              )}
 
-                  {midtransResult && (
-                    <div className="midtrans-result-summary">
-                      <div className="receipt-row">
-                        <span>Metode Terpilih</span>
-                        <b>{formatPaymentType(midtransResult.payment_type)}</b>
+              {/* SCENARIO A: Midtrans Gateway Result / Instructions */}
+              {paymentMethodType === "midtrans" && (
+                <div className="step3-flow-wrap tab-fade-in">
+                  {midtransResult && (midtransResult.transaction_status === "settlement" || midtransResult.transaction_status === "capture") ? (
+                    <section className="card receipt-card tab-fade-in">
+                      <div className="receipt-success-badge">
+                        <CheckCircle2 size={48} className="text-green" />
+                        <h2>Pembayaran Berhasil!</h2>
+                        <p className="muted">
+                          Transaksi Anda telah diverifikasi otomatis oleh Midtrans Sandbox secara realtime.
+                        </p>
                       </div>
-                      {midtransResult.va_numbers && midtransResult.va_numbers[0] && (
-                        <div className="account-number-box">
-                          <div className="account-details">
-                            <span>Nomor Virtual Account ({midtransResult.va_numbers[0].bank.toUpperCase()})</span>
-                            <b>{midtransResult.va_numbers[0].va_number}</b>
+
+                      <div className="receipt-box">
+                        <div className="receipt-row">
+                          <span>Nomor Pesanan</span>
+                          <b>{midtransResult.order_id || bookingId}</b>
+                        </div>
+                        <div className="receipt-row">
+                          <span>ID Transaksi Midtrans</span>
+                          <code>{midtransResult.transaction_id}</code>
+                        </div>
+                        <div className="receipt-row">
+                          <span>Metode Pembayaran</span>
+                          <b>{formatPaymentType(midtransResult.payment_type)}</b>
+                        </div>
+                        <div className="receipt-row">
+                          <span>Nominal Terbayar</span>
+                          <strong className="text-green">{formatRupiah(Number(midtransResult.gross_amount))}</strong>
+                        </div>
+                        <div className="receipt-row">
+                          <span>Waktu Transaksi</span>
+                          <small>{midtransResult.transaction_time || new Date().toLocaleString("id-ID")}</small>
+                        </div>
+                        <div className="receipt-row">
+                          <span>Status Pesanan</span>
+                          <span className="badge-lunas">LUNAS / DIKONFIRMASI</span>
+                        </div>
+                      </div>
+
+                      <div className="post-booking-links">
+                        <Link
+                          href={`/tracking?code=${bookingId || activeBookingId}`}
+                          className="button button-primary button-full"
+                        >
+                          <FileText size={16} /> Pantau Progres di Halaman Tracking
+                        </Link>
+                        <Link href="/dashboard" className="button button-outline button-full">
+                          Buka Dashboard Saya
+                        </Link>
+                      </div>
+                    </section>
+                  ) : (
+                    <section className="card midtrans-pending-card tab-fade-in">
+                      <div className="instruction-header">
+                        <span className="eyebrow">KODE PESANAN: {bookingId || activeBookingId}</span>
+                        <h2>
+                          <Clock size={20} className="text-gold" /> Pembayaran via Midtrans Sandbox
+                        </h2>
+                        <p className="muted small">
+                          Pesanan Anda telah tercatat di Supabase dengan status <b>Menunggu</b>.
+                        </p>
+                      </div>
+
+                      {midtransResult && (
+                        <div className="midtrans-result-summary">
+                          <div className="receipt-row">
+                            <span>Metode Terpilih</span>
+                            <b>{formatPaymentType(midtransResult.payment_type)}</b>
                           </div>
-                          <button
-                            type="button"
-                            className="copy-btn"
-                            onClick={() => handleCopy(midtransResult.va_numbers![0].va_number)}
-                          >
-                            <Copy size={15} />
-                            <span>{copied ? "Tersalin!" : "Salin VA"}</span>
-                          </button>
+                          {midtransResult.va_numbers && midtransResult.va_numbers[0] && (
+                            <div className="account-number-box">
+                              <div className="account-details">
+                                <span>Nomor Virtual Account ({midtransResult.va_numbers[0].bank.toUpperCase()})</span>
+                                <b>{midtransResult.va_numbers[0].va_number}</b>
+                              </div>
+                              <button
+                                type="button"
+                                className="copy-btn"
+                                onClick={() => handleCopy(midtransResult.va_numbers![0].va_number)}
+                              >
+                                <Copy size={15} />
+                                <span>{copied ? "Tersalin!" : "Salin VA"}</span>
+                              </button>
+                            </div>
+                          )}
+                          <div className="receipt-row">
+                            <span>Tagihan Pembayaran</span>
+                            <strong className="text-gold">{formatRupiah(dpAmount)}</strong>
+                          </div>
                         </div>
                       )}
-                      <div className="receipt-row">
-                        <span>Tagihan Pembayaran</span>
-                        <strong className="text-green">{formatRupiah(dpAmount)}</strong>
+
+                      <div className="simulator-helper-card">
+                        <div className="simulator-helper-header">
+                          <Sparkles size={16} />
+                          <b>Simulasi Pembayaran (Midtrans Simulator)</b>
+                        </div>
+                        <p className="small muted">
+                          Karena menggunakan Midtrans Sandbox, Anda dapat menyelesaikan pembayaran di simulator resmi Midtrans untuk melihat status berubah menjadi <b>Lunas</b> secara otomatis:
+                        </p>
+                        <a
+                          href="https://simulator.sandbox.midtrans.com/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="simulator-link-btn"
+                        >
+                          <span>Buka Midtrans Payment Simulator</span>
+                          <ExternalLink size={14} />
+                        </a>
                       </div>
-                    </div>
+
+                      {success && (
+                        <div className="success-message">
+                          <CheckCircle2 size={18} />
+                          <p>{success}</p>
+                        </div>
+                      )}
+
+                      {error && <div className="error-message">{error}</div>}
+
+                      <div className="midtrans-action-buttons">
+                        <button
+                          type="button"
+                          className="button button-primary button-full"
+                          disabled={busy}
+                          onClick={handleMidtransPayment}
+                        >
+                          <CreditCard size={16} /> Buka Ulang Jendela Pembayaran Midtrans
+                        </button>
+
+                        <button
+                          type="button"
+                          className="button button-outline button-full"
+                          disabled={isCheckingStatus}
+                          onClick={checkLiveStatus}
+                        >
+                          <RefreshCw size={15} className={isCheckingStatus ? "spin" : ""} />
+                          {isCheckingStatus ? "Memeriksa Status..." : "Cek Status Pembayaran Realtime"}
+                        </button>
+                      </div>
+
+                      <div className="post-booking-links">
+                        <Link
+                          href={`/tracking?code=${bookingId || activeBookingId}`}
+                          className="button button-outline button-full"
+                        >
+                          <FileText size={15} /> Buka Halaman Tracking Pesanan
+                        </Link>
+                      </div>
+                    </section>
                   )}
+                </div>
+              )}
 
-                  <div className="simulator-helper-card">
-                    <div className="simulator-helper-header">
-                      <Sparkles size={16} />
-                      <b>Simulasi Pembayaran (Midtrans Simulator)</b>
-                    </div>
-                    <p className="small muted">
-                      Karena menggunakan Midtrans Sandbox, Anda dapat menyelesaikan pembayaran di simulator resmi Midtrans untuk melihat status berubah menjadi <b>Lunas</b> secara otomatis:
-                    </p>
-                    <a
-                      href="https://simulator.sandbox.midtrans.com/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="simulator-link-btn"
-                    >
-                      <span>Buka Midtrans Payment Simulator</span>
-                      <ExternalLink size={14} />
-                    </a>
-                  </div>
-
-                  {success && (
-                    <div className="success-message">
-                      <CheckCircle2 size={18} />
-                      <p>{success}</p>
-                    </div>
-                  )}
-
-                  {error && <div className="error-message">{error}</div>}
-
-                  <div className="midtrans-action-buttons">
-                    <button
-                      type="button"
-                      className="button button-primary button-full"
-                      disabled={busy}
-                      onClick={handleMidtransPayment}
-                    >
-                      <CreditCard size={16} /> Buka Ulang Jendela Pembayaran Midtrans
-                    </button>
-
-                    <button
-                      type="button"
-                      className="button button-outline button-full"
-                      disabled={isCheckingStatus}
-                      onClick={checkLiveStatus}
-                    >
-                      <RefreshCw size={15} className={isCheckingStatus ? "spin" : ""} />
-                      {isCheckingStatus ? "Memeriksa Status..." : "Cek Status Pembayaran Realtime"}
-                    </button>
-                  </div>
-
-                  <div className="post-booking-links">
-                    <Link
-                      href={`/tracking?code=${bookingId || activeBookingId}`}
-                      className="button button-outline button-full"
-                    >
-                      <FileText size={15} /> Buka Halaman Tracking Pesanan
-                    </Link>
-                  </div>
-                </section>
-              ) : (
-                /* Manual Transfer Instructions & Proof Upload */
-                <div className="manual-flow-wrap tab-fade-in">
-                  <section className="card bank-instructions">
+              {/* SCENARIO B: Transfer Bank Manual (matching image copy 27.png) */}
+              {paymentMethodType === "manual" && (
+                <div className="manual-flow-stack tab-fade-in">
+                  <section className="card bank-instructions-card">
                     <div className="instruction-header">
                       <span className="eyebrow">NOMOR PESANAN: {bookingId || activeBookingId}</span>
-                      <h2>Instruksi Transfer Pembayaran</h2>
-                      <p className="muted">Silakan transfer ke rekening resmi travel berikut:</p>
+                      <h2>Instruksi Transfer Bank</h2>
+                      <p className="muted small">Silakan transfer tepat sesuai nominal ke rekening resmi berikut:</p>
+                    </div>
+
+                    <div className="transfer-deadline-alert">
+                      <Clock size={16} />
+                      <span>
+                        Selesaikan transfer dalam waktu <b>{formatSecondsToTime(timeLeft)}</b>
+                      </span>
                     </div>
 
                     <div className="account-number-box">
                       <div className="account-details">
                         <span>{selectedBank.bank}</span>
                         <b>{selectedBank.number}</b>
-                        <small>a.n. {selectedBank.owner}</small>
+                        <small className="muted">a.n. {selectedBank.owner}</small>
                       </div>
                       <button
                         type="button"
@@ -869,56 +1278,75 @@ export default function BookingPage() {
                       </button>
                     </div>
 
-                    <div className="transfer-total">
-                      <span>Nominal Yang Harus Ditransfer:</span>
-                      <b>{formatRupiah(dpAmount)}</b>
-                      <small>Transfer sesuai nominal agar verifikasi sistem otomatis lebih cepat.</small>
+                    <div className="transfer-total-box">
+                      <div className="total-label-wrap">
+                        <span>Total Nominal Ditransfer:</span>
+                        <strong className="total-val">{formatRupiah(dpAmount)}</strong>
+                      </div>
+                      <button
+                        type="button"
+                        className="copy-btn-outline"
+                        onClick={() => handleCopy(dpAmount.toString())}
+                      >
+                        <Copy size={13} />
+                        <span>Salin Nominal</span>
+                      </button>
                     </div>
 
-                    <p className="instruction-note">
-                      <Info size={16} /> Harap simpan struk / tangkapan layar bukti transfer untuk diunggah di bawah ini.
-                    </p>
+                    <div className="transfer-guide-steps">
+                      <b>Panduan Pembayaran:</b>
+                      <ol>
+                        <li>Buka aplikasi Mobile Banking atau kunjungi ATM terdekat.</li>
+                        <li>Pilih menu <b>Transfer Antar Bank</b> atau <b>Transfer Sesama Bank</b>.</li>
+                        <li>Masukkan nomor rekening di atas dan nominal tepat <b>{formatRupiah(dpAmount)}</b>.</li>
+                        <li>Simpan struk atau tangkapan layar bukti transfer untuk diunggah di bawah ini.</li>
+                      </ol>
+                    </div>
                   </section>
 
-                  {/* Upload Proof Card */}
-                  <section className="card upload-card">
-                    <h2>
-                      <Upload size={18} /> Unggah Bukti Transfer
-                    </h2>
-                    <p className="muted small">Format didukung: JPG, PNG, WEBP, atau PDF (maksimal 5 MB).</p>
+                  {/* Upload Bukti Transfer Card */}
+                  <section className="card upload-proof-card">
+                    <div className="card-heading-clean">
+                      <h3>
+                        <Upload size={18} className="text-gold" /> Unggah Bukti Transfer
+                      </h3>
+                      <p className="muted small">Format didukung: JPG, PNG, WEBP, atau PDF (maks. 5 MB).</p>
+                    </div>
 
-                    <label className="upload-zone">
-                      <Upload size={28} />
-                      <b>{file ? file.name : "Pilih Berkas Bukti Transfer"}</b>
+                    <label className="upload-dropzone">
+                      <Upload size={32} className="dropzone-icon" />
+                      <b>{file ? file.name : "Klik atau seret berkas bukti transfer ke sini"}</b>
                       <small className="muted">
-                        {file
-                          ? `${(file.size / 1024).toFixed(1)} KB`
-                          : "Klik di sini untuk memilih gambar bukti transfer"}
+                        {file ? `${(file.size / 1024).toFixed(1)} KB` : "File gambar struk transfer atau PDF"}
                       </small>
                       <input
                         type="file"
                         accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf"
-                        onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                        onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                       />
                     </label>
 
+                    {error && (
+                      <div className="error-message" role="alert">
+                        <XCircle size={15} />
+                        <span>{error}</span>
+                      </div>
+                    )}
+                    {success && (
+                      <div className="success-message">
+                        <CheckCircle2 size={16} />
+                        <span>{success}</span>
+                      </div>
+                    )}
+
                     <button
+                      type="button"
                       className="button button-primary button-full"
                       disabled={busy || !file}
                       onClick={uploadProof}
                     >
                       {busy ? "Mengirimkan Bukti..." : "Kirim Bukti Pembayaran"}
                     </button>
-
-                    {success && (
-                      <div className="success-message">
-                        <CheckCircle2 size={18} />
-                        <div>
-                          <b>Pembayaran Berhasil Dicatat</b>
-                          <p>{success}</p>
-                        </div>
-                      </div>
-                    )}
 
                     <div className="post-booking-links">
                       <Link
@@ -934,56 +1362,167 @@ export default function BookingPage() {
                   </section>
                 </div>
               )}
+
+              {/* SCENARIO C: Tunai / Bayar di Kantor (matching image copy 28.png) */}
+              {paymentMethodType === "cash" && (
+                <section className="card cash-office-card tab-fade-in">
+                  <div className="instruction-header">
+                    <span className="eyebrow">NOMOR PESANAN: {bookingId || activeBookingId}</span>
+                    <h2>Instruksi Pembayaran Tunai di Kantor</h2>
+                    <p className="muted small">Silakan kunjungi kantor cabang resmi kami untuk menyelesaikan transaksi.</p>
+                  </div>
+
+                  <div className="account-number-box">
+                    <div className="account-details">
+                      <span>Kode Booking Pemesanan:</span>
+                      <b className="text-gold">{bookingId || activeBookingId}</b>
+                      <small className="muted">Tunjukkan kode ini kepada petugas kasir kantor</small>
+                    </div>
+                    <button
+                      type="button"
+                      className="copy-btn"
+                      onClick={() => handleCopy(bookingId || activeBookingId)}
+                    >
+                      <Copy size={15} />
+                      <span>{copied ? "Tersalin!" : "Salin Kode"}</span>
+                    </button>
+                  </div>
+
+                  <div className="office-info-box">
+                    <div className="office-item">
+                      <MapPin size={18} className="text-gold" />
+                      <div>
+                        <b>Alamat Kantor Pusat:</b>
+                        <p>Graha An Nahl, Jl. TB Simatupang No. 18, Cilandak, Jakarta Selatan 12430</p>
+                      </div>
+                    </div>
+
+                    <div className="office-item">
+                      <Clock size={18} className="text-gold" />
+                      <div>
+                        <b>Jam Operasional Kasir:</b>
+                        <p>Senin – Jumat: 08:30 – 17:00 WIB | Sabtu: 09:00 – 14:00 WIB</p>
+                      </div>
+                    </div>
+
+                    <div className="office-item">
+                      <Phone size={18} className="text-gold" />
+                      <div>
+                        <b>Kontak Konfirmasi Kedatangan:</b>
+                        <p>WhatsApp / Call: +62 812-8888-9999 (Ibu Rahma / Customer Care)</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="cash-notice">
+                    <Info size={16} />
+                    <span>
+                      Harap membawa KTP asli pemesan dan melakukan pembayaran maksimal 3 hari kerja setelah pemesanan.
+                      Petugas akan menyerahkan bukti kuitansi resmi bermaterai dan sertifikat kepesertaan.
+                    </span>
+                  </div>
+
+                  <div className="post-booking-links">
+                    <Link
+                      href={`/tracking?code=${bookingId || activeBookingId}`}
+                      className="button button-primary button-full"
+                    >
+                      <FileText size={15} /> Buka Halaman Tracking Pesanan
+                    </Link>
+                    <Link href="/dashboard" className="button button-outline button-full">
+                      Buka Dashboard Saya
+                    </Link>
+                  </div>
+                </section>
+              )}
             </div>
           )}
         </div>
 
-        {/* Aside Order Summary */}
-        <aside className="card booking-summary">
-          <h3>Ringkasan Pemesanan</h3>
-          <div className="summary-package">
-            <div className="summary-thumb" style={{ backgroundImage: `url("${pkg.image}")` }} />
-            <div>
-              <span className="summary-agency">{pkg.agency}</span>
-              <b>{pkg.name}</b>
-              <small className="muted">
-                {pkg.duration} Hari · {pkg.city}
-              </small>
+        {/* Right Aside: Ringkasan Pemesanan */}
+        <aside className="booking-summary-sidebar">
+          <div className="card booking-summary">
+            <h3>Ringkasan Pemesanan</h3>
+
+            {/* Package snippet */}
+            <div className="summary-package">
+              <div
+                className="summary-thumb"
+                style={{ backgroundImage: `url("${pkg.image}")` }}
+              />
+              <div className="summary-details">
+                <span className="summary-agency">{pkg.agency}</span>
+                <b>{pkg.name}</b>
+                <small className="muted">
+                  {pkg.duration} Hari · {pkg.city}
+                </small>
+              </div>
             </div>
+
+            <div className="summary-separator" />
+
+            {/* Detailed price lines */}
+            <div className="summary-lines">
+              <div className="summary-line">
+                <span>Harga per jemaah</span>
+                <b>{formatRupiah(pkg.price)}</b>
+              </div>
+
+              <div className="summary-line">
+                <span>Jumlah jemaah</span>
+                <b>{travelers.length} orang</b>
+              </div>
+
+              {cashbackTotal > 0 && (
+                <div className="summary-line cashback-line">
+                  <span>Cashback ({travelers.length}x)</span>
+                  <b className="text-green">−{formatRupiah(cashbackTotal)}</b>
+                </div>
+              )}
+
+              <div className="summary-line">
+                <span>Total Biaya Paket</span>
+                <b>{formatRupiah(total)}</b>
+              </div>
+
+              {paymentScheme === "dp" && step >= 2 && (
+                <>
+                  <div className="summary-line dp-breakdown-line">
+                    <span>Uang Muka (DP {downPayment}%)</span>
+                    <strong className="text-gold">{formatRupiah(dpAmount)}</strong>
+                  </div>
+                  <div className="summary-line remaining-breakdown-line">
+                    <span>Sisa Pelunasan</span>
+                    <small className="muted">{formatRupiah(remainingInstallment)}</small>
+                  </div>
+                  <div className="summary-line tenor-breakdown-line">
+                    <span>Estimasi Cicilan ({selectedTenor}x)</span>
+                    <small className="muted">{formatRupiah(monthlyInstallment)}/bln</small>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="summary-separator" />
+
+            {/* Grand Total Box */}
+            <div className="summary-total">
+              <small>
+                {step === 1
+                  ? "TOTAL BIAYA PAKET"
+                  : paymentScheme === "full"
+                  ? "TAGIHAN PEMBAYARAN PENUH"
+                  : `TAGIHAN UANG MUKA (DP ${downPayment}%)`}
+              </small>
+              <b className="total-highlight">
+                {formatRupiah(step === 1 ? total : dpAmount)}
+              </b>
+            </div>
+
+            <p className="summary-secure">
+              <ShieldCheck size={16} /> Pembayaran aman berizin resmi melalui Midtrans Gateway &amp; Supabase Realtime
+            </p>
           </div>
-
-          <div className="summary-lines">
-            <span>Harga per jemaah</span>
-            <b>{formatRupiah(pkg.price)}</b>
-
-            <span>Jumlah jemaah</span>
-            <b>{travelers.length} orang</b>
-
-            {pkg.cashback > 0 && (
-              <>
-                <span>Total Cashback</span>
-                <b className="green">−{formatRupiah(pkg.cashback * travelers.length)}</b>
-              </>
-            )}
-
-            <span>Total Biaya Paket</span>
-            <b>{formatRupiah(total)}</b>
-          </div>
-
-          <div className="summary-total">
-            <small>
-              {step === 1
-                ? "TOTAL BIAYA PAKET"
-                : paymentScheme === "full"
-                ? "TAGIHAN PENUH"
-                : "TAGIHAN UANG MUKA (DP)"}
-            </small>
-            <b>{formatRupiah(step === 1 ? total : dpAmount)}</b>
-          </div>
-
-          <p className="summary-secure">
-            <ShieldCheck size={16} /> Pembayaran aman berizin resmi melalui Midtrans Gateway &amp; Supabase Realtime
-          </p>
         </aside>
       </div>
     </div>
