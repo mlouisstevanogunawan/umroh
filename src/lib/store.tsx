@@ -27,6 +27,19 @@ export type BankAccount = {
   number: string;
 };
 
+export type PromoVoucher = {
+  code: string;
+  title: string;
+  description?: string;
+  discountType: "percent" | "fixed";
+  discountValue: number;
+  minBooking: number;
+  maxUsage?: number;
+  usageCount: number;
+  validUntil?: string;
+  active: boolean;
+};
+
 export type AppNotification = {
   id: string;
   title: string;
@@ -45,6 +58,7 @@ type StoreValue = {
   compare: string[];
   bookings: Booking[];
   bankAccounts: BankAccount[];
+  promotions: PromoVoucher[];
   notifications: AppNotification[];
   realtimeConnected: boolean;
   toggleWishlist: (id: string) => void;
@@ -127,6 +141,45 @@ const DEFAULT_BANK_ACCOUNTS: BankAccount[] = [
   },
 ];
 
+const DEFAULT_PROMOTIONS: PromoVoucher[] = [
+  {
+    code: "UMRAHBAROKAH",
+    title: "Potongan Rp 1.000.000",
+    description: "Berlaku untuk semua paket umrah dengan minimum transaksi Rp 25.000.000.",
+    discountType: "fixed",
+    discountValue: 1000000,
+    minBooking: 25000000,
+    maxUsage: 500,
+    usageCount: 42,
+    validUntil: "2027-12-31",
+    active: true,
+  },
+  {
+    code: "EARLYBIRD500",
+    title: "Early Bird Rp 500.000",
+    description: "Khusus pendaftaran awal dengan minimum transaksi Rp 20.000.000.",
+    discountType: "fixed",
+    discountValue: 500000,
+    minBooking: 20000000,
+    maxUsage: 1000,
+    usageCount: 118,
+    validUntil: "2027-12-31",
+    active: true,
+  },
+  {
+    code: "ROMBONGAN5",
+    title: "Diskon Rombongan 5%",
+    description: "Potongan 5% untuk pemesanan keluarga/grup minimum Rp 60.000.000.",
+    discountType: "percent",
+    discountValue: 5,
+    minBooking: 60000000,
+    maxUsage: 200,
+    usageCount: 19,
+    validUntil: "2027-12-31",
+    active: true,
+  },
+];
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [packages, setPackages] = useState<UmrahPackage[]>([]);
   const [packagesLoading, setPackagesLoading] = useState(true);
@@ -135,6 +188,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [compare, setCompare] = useState<string[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(DEFAULT_BANK_ACCOUNTS);
+  const [promotions, setPromotions] = useState<PromoVoucher[]>(DEFAULT_PROMOTIONS);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -328,6 +382,47 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
 
     void loadBankAccounts();
+    return () => { active = false; };
+  }, []);
+
+  // 2b. Load Promo Vouchers from Supabase app_settings (key='promotions')
+  useEffect(() => {
+    const supabase = getSupabase();
+    if (!supabase) return;
+    let active = true;
+
+    const loadPromotions = async () => {
+      try {
+        const { data, error } = await supabase
+          .from("app_settings")
+          .select("value")
+          .eq("key", "promotions")
+          .maybeSingle();
+        if (error) throw error;
+        if (!active || !data?.value || !Array.isArray(data.value)) return;
+        const parsed: PromoVoucher[] = (data.value as Record<string, unknown>[])
+          .filter((item) => typeof item.code === "string" && item.code.trim().length > 0)
+          .map((item) => ({
+            code: String(item.code).trim().toUpperCase(),
+            title: String(item.title || item.code),
+            description: typeof item.description === "string" ? item.description : undefined,
+            discountType: item.discountType === "percent" || item.discount_type === "percent" ? "percent" : "fixed",
+            discountValue: Number(item.discountValue ?? item.discount_value ?? item.value ?? 0),
+            minBooking: Number(item.minBooking ?? item.min_booking ?? 0),
+            maxUsage: item.maxUsage !== undefined || item.max_usage !== undefined ? Number(item.maxUsage ?? item.max_usage) : undefined,
+            usageCount: Number(item.usageCount ?? item.usage_count ?? 0),
+            validUntil: typeof (item.validUntil ?? item.valid_until) === "string" ? String(item.validUntil ?? item.valid_until) : undefined,
+            active: item.active !== false && item.is_active !== false,
+          }));
+        if (parsed.length > 0) {
+          setPromotions(parsed);
+        }
+      } catch (err) {
+        console.warn("Gagal memuat promotions dari app_settings, gunakan voucher default.", err);
+      }
+    };
+
+    void loadPromotions();
     return () => { active = false; };
   }, []);
 
@@ -799,6 +894,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       compare,
       bookings,
       bankAccounts,
+      promotions,
       notifications,
       realtimeConnected,
       toggleWishlist,
@@ -820,6 +916,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       compare,
       bookings,
       bankAccounts,
+      promotions,
       notifications,
       realtimeConnected,
       toggleWishlist,

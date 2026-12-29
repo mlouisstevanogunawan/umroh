@@ -1,0 +1,16 @@
+<svg width="64" height="64" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <clipPath id="q-inner">
+      <circle cx="52" cy="50" r="29" />
+    </clipPath>
+  </defs>
+  <circle cx="64" cy="64" r="64" fill="#137A55"/>
+  <g transform="translate(14, 15) scale(0.9)">
+    <circle cx="52" cy="50" r="35" stroke="#FFFFFF" stroke-width="13.5" fill="none" />
+    <path d="M39 81.5C50 86.5 60 85 70.5 79.5C82 73.5 96.5 73.5 111 92.5C101 85.2 88.5 85.8 77.5 92.2C64.5 99.8 50.5 100.5 36.5 91.5L39 81.5Z" fill="#FFFFFF" />
+    <g clip-path="url(#q-inner)">
+      <path d="M27 42.5L52 30.5L77 42.5V51.5L52 40L27 51.5V42.5Z" fill="#FFFFFF" />
+      <path d="M52 46L77 56.5V84H52V46Z" fill="#FFFFFF" />
+    </g>
+  </g>
+</svg>
